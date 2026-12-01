@@ -53,10 +53,89 @@ def optimizer_pso(objective,lower,upper,initial,opts):
             history.append(best)
     return _result(best,xbest,history)
 
-def optimizer_xx_template(objective,lower,upper,initial,opts):
-    """Return best_position, best_cost, history (per evaluation), evals.
 
-    opts keys: population, max_evals, seed. Optimize only the passed objective.
-    This intentionally raises until the student implements their own heuristic.
+#Added optimizers
+def optimizer_dbo(objective, lower, upper, initial, opts):
     """
-    raise NotImplementedError('Implement your selected heuristic here')
+    Dung Beetle Optimizer (DBO) drop-in implementation.
+    Minimizes objective(theta) while tracking every fitness evaluation
+    within opts['max_evals'].
+    """
+    rng, pop, costs, best, xbest, history = _initialize(
+        objective, lower, upper, initial, opts
+    )
+    N, D = pop.shape
+    budget = opts["max_evals"]
+    lo = np.asarray(lower, dtype=float)
+    hi = np.asarray(upper, dtype=float)
+    span = hi - lo
+
+    # Group boundaries: ball-rolling (20%), breeding (20%), foraging (40%), thief (20%)
+    ball_end = max(1, int(0.2 * N))
+    breed_end = max(ball_end + 1, int(0.4 * N))
+    forage_end = max(breed_end + 1, int(0.8 * N))
+
+    while len(history) < budget:
+        progress = len(history) / float(budget)
+        R = 1.0 - progress  # Shrinking factor over the evaluation budget
+
+        # Sort individuals by cost: pop[0] is best, pop[-1] is worst
+        order = np.argsort(costs)
+        pop = pop[order]
+        costs = costs[order]
+        xworst = pop[-1]
+
+        # Symmetric dynamic bounds around xbest (compatible with negative parameters)
+        half_box = 0.5 * R * span
+        lb_star = np.maximum(xbest - half_box, lo)
+        ub_star = np.minimum(xbest + half_box, hi)
+
+        for i in range(N):
+            if len(history) >= budget:
+                break
+
+            if i < ball_end:
+                # Ball-rolling phase: move away from the worst solution
+                a = 1.0 if rng.random() < 0.9 else -1.0
+                k = 0.1
+                b = 0.3
+                proposal = pop[i] + a * k * pop[i] + b * np.abs(pop[i] - xworst)
+            elif i < breed_end:
+                # Breeding phase: local search inside the shrinking region
+                b1 = rng.random(D)
+                b2 = rng.random(D)
+                proposal = xbest + b1 * (pop[i] - lb_star) + b2 * (pop[i] - ub_star)
+                proposal = np.clip(proposal, lb_star, ub_star)
+            elif i < forage_end:
+                # Foraging phase: explore within the dynamic bounding box
+                f1 = rng.normal(size=D)
+                f2 = rng.random(D)
+                proposal = pop[i] + f1 * (pop[i] - lb_star) + f2 * (pop[i] - ub_star)
+                proposal = np.clip(proposal, lb_star, ub_star)
+            else:
+                # Thief phase: local exploitation around the current best solution
+                g = rng.normal(size=D)
+                S = 0.5
+                proposal = xbest + S * g * (
+                    np.abs(pop[i] - lb_star) + np.abs(pop[i] - ub_star)
+                )
+
+            # Enforce global search space bounds
+            proposal = np.clip(proposal, lo, hi)
+
+            # Evaluate candidate and count against the evaluation budget
+            value = float(objective(proposal.copy()))
+            if not np.isfinite(value):
+                raise ValueError("Nonfinite DBO objective")
+
+            # Greedy selection per individual and global best tracking
+            if value < costs[i]:
+                pop[i] = proposal
+                costs[i] = value
+                if value < best:
+                    best = value
+                    xbest = proposal.copy()
+
+            history.append(best)
+
+    return _result(best, xbest, history)
