@@ -122,7 +122,39 @@ def plot_convergence(histories, dataset_name, out_dir):
     out_path = os.path.join(out_dir, f"convergence_{dataset_name}.png")
     plt.savefig(out_path, dpi=200)
     plt.close()
-    print(f"  -> Saved convergence plot: {out_path}")
+    print(f"  -> Plot saved: {out_path}")
+
+
+def plot_confusion_matrix(cm, classes, model_name, dataset_name, out_dir):
+    cm = np.asarray(cm)
+    labels = [str(c) for c in classes]
+    fig, ax = plt.subplots(figsize=(5.5, 4.5))
+    im = ax.imshow(cm, cmap="Blues")
+    fig.colorbar(im, ax=ax)
+
+    ax.set_xticks(np.arange(len(labels)))
+    ax.set_yticks(np.arange(len(labels)))
+    ax.set_xticklabels(labels)
+    ax.set_yticklabels(labels)
+    ax.set_xlabel("Predicted Label")
+    ax.set_ylabel("True Label")
+    ax.set_title(f"Confusion Matrix — {model_name} ({dataset_name})")
+
+    thresh = cm.max() / 2.0 if cm.size > 0 else 0.0
+    for i in range(cm.shape[0]):
+        for j in range(cm.shape[1]):
+            ax.text(
+                j, i, str(cm[i, j]),
+                ha="center", va="center",
+                color="white" if cm[i, j] > thresh else "black",
+            )
+
+    fig.tight_layout()
+    safe_model = model_name.lower().replace("-", "_")
+    out_path = os.path.join(out_dir, f"cm_{safe_model}_{dataset_name}.png")
+    fig.savefig(out_path, dpi=200)
+    plt.close(fig)
+    print(f"  -> Confusion matrix plot saved: {out_path}")
 
 
 def main():
@@ -130,8 +162,15 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
 
     cfg = Config()
-    target_names = {"yacht_hydrodynamics", "seeds"}
-    selected_datasets = [ex for ex in examples() if ex["name"] in target_names]
+    all_examples = list(examples())
+    available_names = [ex["name"] for ex in all_examples]
+    print("Available datasets in examples():", available_names)
+
+    target_names = {"yacht", "seeds"}
+    selected_datasets = [ex for ex in all_examples if ex["name"] in target_names]
+
+    if not selected_datasets:
+        raise ValueError(f"No matching datasets found. Available: {available_names}")
 
     seed = cfg.seeds[0]
     summary_rows = []
@@ -178,6 +217,13 @@ def main():
                 )
                 if model_name == "FNN-DBO":
                     print(f"    [FNN-DBO Confusion Matrix]:\n{m['confusion_matrix_verified']}")
+                    plot_confusion_matrix(
+                        m["confusion_matrix_verified"],
+                        data["classes"],
+                        model_name,
+                        ex["name"],
+                        out_dir,
+                    )
             else:
                 m = regression_metrics_full(yte, pred)
                 row.update(
