@@ -19,7 +19,7 @@ from course_core import (
     classification_metrics,
     rmse,
 )
-from optimizers import optimizer_dbo, optimizer_dbogso, optimizer_ga, optimizer_pso
+from optimizers import optimizer_dbo, optimizer_dbogso, optimizer_dbode, optimizer_ga, optimizer_pso
 
 
 def fit_predict_ridge(Xtr, ytr, Xval, yval, Xte, lams=(1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0)):
@@ -167,7 +167,7 @@ def main():
     available_names = [ex["name"] for ex in all_examples]
     print("Available datasets in examples():", available_names)
 
-    target_names = {"yacht", "yacht_hydrodynamics", "seeds"}
+    target_names = {"yacht",  "seeds"}
     selected_datasets = [ex for ex in all_examples if ex["name"] in target_names]
 
     if not selected_datasets:
@@ -216,7 +216,7 @@ def main():
                     f"| MacroF1={row['macro_f1']:.4f} "
                     f"| Time={elapsed:.2f}s"
                 )
-                if model_name in ("FNN-DBO", "FNN-DBOGSO"):
+                if model_name in ("FNN-DBO", "FNN-DBOGSO", "FNN-DBODE"):
                     print(f"    [{model_name} Confusion Matrix]:\n{m['confusion_matrix_verified']}")
                     plot_confusion_matrix(
                         m["confusion_matrix_verified"],
@@ -270,6 +270,7 @@ def main():
         for name, opt_fn in [
             ("FNN-DBO", optimizer_dbo),
             ("FNN-DBOGSO", optimizer_dbogso),
+            ("FNN-DBODE", optimizer_dbode),
             ("FNN-GA", optimizer_ga),
             ("FNN-PSO", optimizer_pso),
         ]:
