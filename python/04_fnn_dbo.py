@@ -1,4 +1,4 @@
-"""FNN-DBO benchmarking on yacht_hydrodynamics (regression) and seeds (classification)."""
+"""FNN-DBO and FNN-DBOGSO benchmarking on yacht (regression) and seeds (classification)."""
 import csv
 import os
 import time
@@ -19,7 +19,7 @@ from course_core import (
     classification_metrics,
     rmse,
 )
-from optimizers import optimizer_dbo, optimizer_ga, optimizer_pso
+from optimizers import optimizer_dbo, optimizer_dbogso, optimizer_ga, optimizer_pso
 
 
 def fit_predict_ridge(Xtr, ytr, Xval, yval, Xte, lams=(1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0)):
@@ -140,7 +140,8 @@ def plot_confusion_matrix(cm, classes, model_name, dataset_name, out_dir):
     ax.set_ylabel("True Label")
     ax.set_title(f"Confusion Matrix — {model_name} ({dataset_name})")
 
-    thresh = cm.max() / 2.0 if cm.size > 0 else 0.0
+    max_val = float(np.max(cm)) if cm.size > 0 else 0.0
+    thresh = max_val / 2.0
     for i in range(cm.shape[0]):
         for j in range(cm.shape[1]):
             ax.text(
@@ -166,7 +167,7 @@ def main():
     available_names = [ex["name"] for ex in all_examples]
     print("Available datasets in examples():", available_names)
 
-    target_names = {"yacht", "seeds"}
+    target_names = {"yacht", "yacht_hydrodynamics", "seeds"}
     selected_datasets = [ex for ex in all_examples if ex["name"] in target_names]
 
     if not selected_datasets:
@@ -209,14 +210,14 @@ def main():
                     macro_f1=round(m.get("macro_f1", np.nan), 4),
                 )
                 print(
-                    f"  {model_name:9s} | Acc={row['accuracy']:.4f} "
+                    f"  {model_name:10s} | Acc={row['accuracy']:.4f} "
                     f"| MacroP={row['macro_precision']:.4f} "
                     f"| MacroR={row['macro_recall']:.4f} "
                     f"| MacroF1={row['macro_f1']:.4f} "
                     f"| Time={elapsed:.2f}s"
                 )
-                if model_name == "FNN-DBO":
-                    print(f"    [FNN-DBO Confusion Matrix]:\n{m['confusion_matrix_verified']}")
+                if model_name in ("FNN-DBO", "FNN-DBOGSO"):
+                    print(f"    [{model_name} Confusion Matrix]:\n{m['confusion_matrix_verified']}")
                     plot_confusion_matrix(
                         m["confusion_matrix_verified"],
                         data["classes"],
@@ -232,7 +233,7 @@ def main():
                     r2=round(m["r2"], 4),
                 )
                 print(
-                    f"  {model_name:9s} | MAE={row['mae']:.4f} "
+                    f"  {model_name:10s} | MAE={row['mae']:.4f} "
                     f"| RMSE={row['rmse']:.4f} "
                     f"| R2={row['r2']:.4f} "
                     f"| Time={elapsed:.2f}s"
@@ -268,6 +269,7 @@ def main():
         # 4) Metaheuristic-trained FNN models sharing initial state and evaluation budget
         for name, opt_fn in [
             ("FNN-DBO", optimizer_dbo),
+            ("FNN-DBOGSO", optimizer_dbogso),
             ("FNN-GA", optimizer_ga),
             ("FNN-PSO", optimizer_pso),
         ]:
