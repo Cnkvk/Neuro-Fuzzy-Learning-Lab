@@ -1,10 +1,4 @@
 """FNN-DBO benchmarking on yacht_hydrodynamics (regression) and seeds (classification)."""
-import csv
-import os
-import time
-import numpy as np
-import matplotlib.pyplot as plt
-
 from course_core import (
     Config,
     examples,
@@ -14,13 +8,56 @@ from course_core import (
     train_meta_fnn,
     train_mlp,
     train_random_nn,
-    fit_predict_ridge,
-    fit_predict_knn,
+    ridge_solve,
     predict,
     classification_metrics,
     rmse,
 )
 from optimizers import optimizer_dbo, optimizer_ga, optimizer_pso
+
+
+def fit_predict_ridge(Xtr, ytr, Xval, yval, Xte, lams=(1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0)):
+    """Baseline 1: Ridge regression with validation-based regularization selection."""
+    Atr = np.c_[np.ones((len(Xtr), 1)), Xtr]
+    Aval = np.c_[np.ones((len(Xval), 1)), Xval]
+    Ate = np.c_[np.ones((len(Xte), 1)), Xte]
+
+    best_err, best_w = float("inf"), None
+    for lam in lams:
+        w = ridge_solve(Atr, ytr, lam)
+        err = rmse(Aval @ w, yval)
+        if err < best_err:
+            best_err, best_w = err, w
+    return Ate @ best_w
+
+
+def fit_predict_knn(Xtr, ytr, Xval, yval, Xte, ks=(3, 5, 7, 9)):
+    """Baseline 2: k-Nearest Neighbors regression with validation-based k selection."""
+    Xtr_arr = np.asarray(Xtr, dtype=float)
+    Xval_arr = np.asarray(Xval, dtype=float)
+    Xte_arr = np.asarray(Xte, dtype=float)
+    ytr_arr = np.asarray(ytr, dtype=float)
+    yval_arr = np.asarray(yval, dtype=float)
+
+    def _knn_predict(X_query, k):
+        # Compute pairwise Euclidean distances between query and training samples
+        dists = np.linalg.norm(X_query[:, None, :] - Xtr_arr[None, :, :], axis=2)
+        nn_idx = np.argsort(dists, axis=1)[:, :k]
+        preds = np.mean(ytr_arr[nn_idx], axis=1)
+        if ytr_arr.ndim == 2 and ytr_arr.shape[1] > 1:
+            return preds
+        return preds.reshape(-1, 1)
+
+    best_err, best_k = float("inf"), ks[0]
+    for k in ks:
+        k_eff = min(k, len(Xtr_arr))
+        val_pred = _knn_predict(Xval_arr, k_eff)
+        err = rmse(val_pred.ravel(), yval_arr.ravel())
+        if err < best_err:
+            best_err, best_k = err, k_eff
+
+    return _knn_predict(Xte_arr, best_k)
+    
 
 
 def _extract_model(res):
