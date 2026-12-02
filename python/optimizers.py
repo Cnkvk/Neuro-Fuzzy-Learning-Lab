@@ -139,3 +139,125 @@ def optimizer_dbo(objective, lower, upper, initial, opts):
             history.append(best)
 
     return _result(best, xbest, history)
+
+
+
+def optimizer_dbogso(objective, lower, upper, initial, opts):
+    """
+    Hybrid Dung Beetle + Glider Snake Optimizer (DBOGSO) drop-in implementation.
+    Base framework: Dung Beetle Optimizer (DBO) with ball-rolling, breeding,
+    foraging, and thief roles.
+    GSO integration: Incorporates Glider Snake Optimizer (GSO) dual-guided
+    sinusoidal gliding (wave/drift) and damped guidance toward xbest and a
+    neighboring solution within opts['max_evals'] without extra evaluations.
+    """
+    rng, pop, costs, best, xbest, history = _initialize(
+        objective, lower, upper, initial, opts
+    )
+    N, D = pop.shape
+    budget = opts["max_evals"]
+    lo = np.asarray(lower, dtype=float)
+    hi = np.asarray(upper, dtype=float)
+    span = hi - lo
+
+    # Role boundaries: ball-rolling (20%), breeding (20%), foraging (40%), thief (20%)
+    ball_end = max(1, int(0.2 * N))
+    breed_end = max(ball_end + 1, int(0.4 * N))
+    forage_end = max(breed_end + 1, int(0.8 * N))
+
+    while len(history) < budget:
+        progress = len(history) / float(budget)
+        R = 1.0 - progress          # DBO dynamic shrinking factor (1 -> 0)
+        glide_factor = 2.0 * R      # GSO gliding amplitude factor (2 -> 0)
+
+        # Sort individuals by fitness: pop[0] is best, pop[-1] is worst
+        order = np.argsort(costs)
+        pop = pop[order]
+        costs = costs[order]
+        xworst = pop[-1]
+
+        # Symmetric dynamic shrinking bounds around xbest (handles negative bounds)
+        half_box = 0.5 * R * span
+        lb_star = np.maximum(xbest - half_box, lo)
+        ub_star = np.minimum(xbest + half_box, hi)
+
+        for i in range(N):
+            if len(history) >= budget:
+                break
+
+            prev_snake = xbest if i == 0 else pop[i - 1]
+
+            if i < ball_end:
+                # DBO ball-rolling repulsion from xworst + GSO sinusoidal gliding drift
+                a = 1.0 if rng.random() < 0.9 else -1.0
+                k = 0.1
+                b = 0.3
+                r1 = rng.random(D)
+                r2 = rng.random(D)
+                gso_glide = 0.25 * glide_factor * (
+                    np.sin(2.0 * np.pi * r1) * (xbest - pop[i])
+                    + np.cos(2.0 * np.pi * r2) * (prev_snake - pop[i])
+                )
+                proposal = (
+                    pop[i]
+                    + a * k * pop[i]
+                    + b * np.abs(pop[i] - xworst)
+                    + gso_glide
+                )
+            elif i < breed_end:
+                # DBO breeding inside shrinking box + GSO dual-guided descent
+                b1 = rng.random(D)
+                b2 = rng.random(D)
+                r3 = rng.random(D)
+                gso_descent = 0.25 * glide_factor * r3 * (xbest - pop[i])
+                proposal = (
+                    xbest
+                    + b1 * (pop[i] - lb_star)
+                    + b2 * (pop[i] - ub_star)
+                    + gso_descent
+                )
+                proposal = np.clip(proposal, lb_star, ub_star)
+            elif i < forage_end:
+                # DBO foraging inside dynamic box + GSO neighboring snake guidance
+                f1 = rng.normal(size=D)
+                f2 = rng.random(D)
+                r4 = rng.random(D)
+                gso_neighbor = 0.25 * glide_factor * r4 * (prev_snake - pop[i])
+                proposal = (
+                    pop[i]
+                    + f1 * (pop[i] - lb_star)
+                    + f2 * (pop[i] - ub_star)
+                    + gso_neighbor
+                )
+                proposal = np.clip(proposal, lb_star, ub_star)
+            else:
+                # DBO thief exploitation around xbest + GSO wave perturbation
+                g = rng.normal(size=D)
+                S = 0.5
+                r5 = rng.random(D)
+                gso_wave = 0.15 * glide_factor * np.sin(2.0 * np.pi * r5) * (xbest - pop[i])
+                proposal = (
+                    xbest
+                    + S * g * (np.abs(pop[i] - lb_star) + np.abs(pop[i] - ub_star))
+                    + gso_wave
+                )
+
+            # Enforce global parameter bounds
+            proposal = np.clip(proposal, lo, hi)
+
+            # Evaluate candidate and count every fitness call toward max_evals
+            value = float(objective(proposal.copy()))
+            if not np.isfinite(value):
+                raise ValueError("Nonfinite DBOGSO objective")
+
+            # Greedy selection and global best update
+            if value < costs[i]:
+                pop[i] = proposal
+                costs[i] = value
+                if value < best:
+                    best = value
+                    xbest = proposal.copy()
+
+            history.append(best)
+
+    return _result(best, xbest, history)
