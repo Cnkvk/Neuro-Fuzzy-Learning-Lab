@@ -261,3 +261,106 @@ def optimizer_dbogso(objective, lower, upper, initial, opts):
             history.append(best)
 
     return _result(best, xbest, history)
+
+
+def optimizer_dbode(objective, lower, upper, initial, opts):
+    """
+    Hybrid Dung Beetle + Differential Evolution Optimizer (DBODE) drop-in implementation.
+    Base framework: Dung Beetle Optimizer (DBO) with ball-rolling, breeding,
+    foraging, and thief roles.
+    DE integration: Applies differential mutation (DE/rand/1 and DE/current-to-best/1)
+    with binomial crossover to enrich search diversity and local refinement
+    within opts['max_evals'] without extra objective evaluations.
+    """
+    rng, pop, costs, best, xbest, history = _initialize(
+        objective, lower, upper, initial, opts
+    )
+    N, D = pop.shape
+    budget = opts["max_evals"]
+    lo = np.asarray(lower, dtype=float)
+    hi = np.asarray(upper, dtype=float)
+    span = hi - lo
+
+    # Role boundaries: ball-rolling (20%), breeding (20%), foraging (40%), DE-enhanced thief (20%)
+    ball_end = max(1, int(0.2 * N))
+    breed_end = max(ball_end + 1, int(0.4 * N))
+    forage_end = max(breed_end + 1, int(0.8 * N))
+
+    F_scale = 0.5  # Differential mutation scaling factor
+    CR = 0.8       # Binomial crossover probability
+
+    while len(history) < budget:
+        progress = len(history) / float(budget)
+        R = 1.0 - progress  # Dynamic shrinking factor over the evaluation budget
+
+        # Sort individuals by cost: pop[0] is best, pop[-1] is worst
+        order = np.argsort(costs)
+        pop = pop[order]
+        costs = costs[order]
+        xworst = pop[-1]
+
+        # Symmetric dynamic shrinking bounds around xbest (compatible with negative bounds)
+        half_box = 0.5 * R * span
+        lb_star = np.maximum(xbest - half_box, lo)
+        ub_star = np.minimum(xbest + half_box, hi)
+
+        for i in range(N):
+            if len(history) >= budget:
+                break
+
+            if i < ball_end:
+                # DBO ball-rolling phase: move away from the worst solution
+                a = 1.0 if rng.random() < 0.9 else -1.0
+                k = 0.1
+                b = 0.3
+                proposal = pop[i] + a * k * pop[i] + b * np.abs(pop[i] - xworst)
+            elif i < breed_end:
+                # DBO breeding phase: local search inside the shrinking region
+                b1 = rng.random(D)
+                b2 = rng.random(D)
+                proposal = xbest + b1 * (pop[i] - lb_star) + b2 * (pop[i] - ub_star)
+                proposal = np.clip(proposal, lb_star, ub_star)
+            elif i < forage_end:
+                # DBO foraging phase: explore within the dynamic bounding box
+                f1 = rng.normal(size=D)
+                f2 = rng.random(D)
+                proposal = pop[i] + f1 * (pop[i] - lb_star) + f2 * (pop[i] - ub_star)
+                proposal = np.clip(proposal, lb_star, ub_star)
+            else:
+                # Hybrid DE step on thief group: DE/current-to-best/1 + binomial crossover
+                candidates = [idx for idx in range(N) if idx != i]
+                if len(candidates) >= 2:
+                    r1, r2 = rng.choice(candidates, size=2, replace=False)
+                else:
+                    r1 = r2 = 0
+
+                mutant = (
+                    pop[i]
+                    + F_scale * (xbest - pop[i])
+                    + F_scale * (pop[r1] - pop[r2])
+                )
+                cross_mask = rng.random(D) < CR
+                # Guarantee at least one dimension is inherited from the mutant vector
+                j_rand = int(rng.integers(D))
+                cross_mask[j_rand] = True
+                proposal = np.where(cross_mask, mutant, pop[i])
+
+            # Enforce global parameter bounds
+            proposal = np.clip(proposal, lo, hi)
+
+            # Evaluate candidate and count every fitness call toward max_evals
+            value = float(objective(proposal.copy()))
+            if not np.isfinite(value):
+                raise ValueError("Nonfinite DBODE objective")
+
+            # Greedy selection per individual and global best tracking
+            if value < costs[i]:
+                pop[i] = proposal
+                costs[i] = value
+                if value < best:
+                    best = value
+                    xbest = proposal.copy()
+
+            history.append(best)
+
+    return _result(best, xbest, history)
