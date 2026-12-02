@@ -1,4 +1,10 @@
 """FNN-DBO benchmarking on yacht_hydrodynamics (regression) and seeds (classification)."""
+import csv
+import os
+import time
+import numpy as np
+import matplotlib.pyplot as plt
+
 from course_core import (
     Config,
     examples,
@@ -57,7 +63,6 @@ def fit_predict_knn(Xtr, ytr, Xval, yval, Xte, ks=(3, 5, 7, 9)):
             best_err, best_k = err, k_eff
 
     return _knn_predict(Xte_arr, best_k)
-    
 
 
 def _extract_model(res):
