@@ -218,3 +218,51 @@ Her sezgisel aynı `objective, lower, upper, initial, opts` arayüzünü kullan�
 
 Ödev kapsamı ve makale beklentisi `ODEV_YONERGESI.md`, ders anlatım akışı
 `DERS_AKISI.md` içindedir.
+
+
+
+# FNN-DBO, FNN-DBOGSO, and FNN-DBODE Benchmarking
+
+This repository extends the neuro-fuzzy learning framework with metaheuristic optimizers based on the **Dung Beetle Optimizer (DBO)**, including a GSO-enhanced hybrid (**DBOGSO**) and a Differential Evolution hybrid (**DBODE**), evaluated on regression (`yacht`) and classification (`seeds`) tasks under a fixed fitness evaluation budget (`max_evals`).
+
+---
+
+## Implemented Optimizers (`python/optimizers.py`)
+
+All optimizers share the drop-in interface `(objective, lower, upper, initial, opts)`, track every fitness evaluation against `opts['max_evals']`, enforce `[lower, upper]` bounds, and return `best_position`, `best_cost`, `history`, and `evals`.
+
+* **`optimizer_dbo` (`FNN-DBO`)**
+  * Standard Dung Beetle Optimizer structured into four behavioral groups: **ball-rolling** (repulsion from `xworst`), **breeding** (local search within a shrinking region around `xbest`), **foraging** (exploration within dynamic bounds), and **thief** (local exploitation around `xbest`).
+  * Uses symmetric dynamic bounds around `xbest` clipped to `[lower, upper]` so negative parameter values are handled cleanly.
+* **`optimizer_dbogso` (`FNN-DBOGSO`)**
+  * Combines the DBO population role structure with **Glider Snake Optimizer (GSO)** sinusoidal gliding (`sin` / `cos` wave and drift terms) and damped guidance toward `xbest` and neighboring individuals (`prev_snake`) without extra fitness evaluations.
+* **`optimizer_dbode` (`FNN-DBODE`)**
+  * Preserves DBO ball-rolling, breeding, and foraging phases while integrating **Differential Evolution (DE)** (`DE/current-to-best/1` difference mutation and binomial crossover with `CR`) on the thief subgroup to enhance parameter-space diversity and local refinement within the same evaluation budget.
+
+---
+
+## Benchmark Script & Compared Models (`python/04_fnn_dbo.py`)
+
+`python/04_fnn_dbo.py` benchmarks metaheuristic Fuzzy Neural Networks (**FNN-DBO**, **FNN-DBOGSO**, **FNN-GA**, **FNN-PSO**) starting from the same initial FNN state and evaluation budget alongside reference models:
+
+* **Baseline Models:** Ridge regression and k-Nearest Neighbors (kNN) with validation-based hyperparameter selection.
+* **Standalone Neural Networks:** MLP, ELM (`direct=False`), and RVFL (`direct=True`).
+* **Gradient-Trained FNN:** ANFIS trained on the same initial rule structure.
+* **Metaheuristic FNNs:** `FNN-DBO`, `FNN-DBOGSO`, `FNN-GA`, and `FNN-PSO` sharing the same initial FNN state and evaluation budget.
+
+### Datasets & Evaluation Metrics
+
+* **`yacht` (Regression):** Evaluated using **MAE**, **RMSE**, and **R²** on denormalized test predictions.
+* **`seeds` (Classification):** Evaluated using **Accuracy**, **Macro Precision**, **Macro Recall**, **Macro F1**, and **Confusion Matrix** plots for `FNN-DBO` and `FNN-DBOGSO`.
+
+---
+
+## Running in Google Colab
+
+Clone or pull the repository and run the benchmark script:
+
+```bash
+!git clone [https://github.com/](https://github.com/)<USERNAME>/<REPO_NAME>.git
+%cd <REPO_NAME>
+!git rev-parse HEAD
+!python python/04_fnn_dbo.py
