@@ -1,4 +1,4 @@
-"""FNN-DBO / DBOGSO / DBODE benchmark across all 6 datasets (regression & classification)."""
+"""FNN-DBO / DBOGSO / DBODE benchmark across all 8 datasets (regression & classification)."""
 import csv
 import os
 import sys
@@ -168,6 +168,54 @@ def plot_confusion_matrix(cm, classes, model_name, dataset_name, seed, out_dir):
     print(f"  -> Confusion matrix plot saved: {out_path}")
 
 
+def plot_mean_convergence(runs, dataset_name, out_dir):
+    """Mean best-so-far validation RMSE over all seeds, with a +/-1 std band."""
+    plt.figure(figsize=(7, 4.5))
+    for label, hists in runs.items():
+        h = np.vstack(hists)
+        mean = h.mean(axis=0)
+        std = h.std(axis=0, ddof=1) if len(h) > 1 else np.zeros_like(mean)
+        evals = np.arange(1, h.shape[1] + 1)
+        line, = plt.plot(evals, mean, linewidth=2, label=label)
+        plt.fill_between(evals, mean - std, mean + std, color=line.get_color(), alpha=0.12)
+    plt.xlabel("Function Evaluations (FEs)")
+    plt.ylabel("Best Validation RMSE (normalized targets)")
+    n_runs = len(next(iter(runs.values())))
+    plt.title(f"Mean Convergence — {dataset_name} ({n_runs} seeds)")
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.tight_layout()
+    out_path = os.path.join(out_dir, f"convergence_mean_{dataset_name}.png")
+    plt.savefig(out_path, dpi=300)
+    plt.close()
+    print(f"  -> Plot saved: {out_path}")
+
+
+def plot_mean_confusion(cms, classes, model_name, dataset_name, out_dir):
+    """Row-normalized (%) confusion matrix pooled over all seeds."""
+    total = np.sum(cms, axis=0).astype(float)
+    pct = 100.0 * total / np.maximum(total.sum(axis=1, keepdims=True), 1)
+    labels = [f"{c:g}" for c in classes]
+    fig, ax = plt.subplots(figsize=(5.5, 4.5))
+    im = ax.imshow(pct, cmap="Blues", vmin=0, vmax=100)
+    fig.colorbar(im, ax=ax, label="% of true class")
+    ax.set_xticks(np.arange(len(labels)), labels)
+    ax.set_yticks(np.arange(len(labels)), labels)
+    ax.set_xlabel("Predicted Label")
+    ax.set_ylabel("True Label")
+    ax.set_title(f"{model_name} — {dataset_name} (mean of {len(cms)} seeds)")
+    for i in range(pct.shape[0]):
+        for j in range(pct.shape[1]):
+            ax.text(j, i, f"{pct[i, j]:.1f}", ha="center", va="center",
+                    color="white" if pct[i, j] > 50 else "black")
+    fig.tight_layout()
+    safe_model = model_name.lower().replace("-", "_")
+    out_path = os.path.join(out_dir, f"cm_mean_{safe_model}_{dataset_name}.png")
+    fig.savefig(out_path, dpi=300)
+    plt.close(fig)
+    print(f"  -> Confusion matrix plot saved: {out_path}")
+
+
 def _write_csv(path, rows):
     if not rows:
         return
@@ -181,11 +229,11 @@ def main(run_multi_seed=True, save_plots_for_all_seeds=False):
     out_dir = "results_dbo_all"
     os.makedirs(out_dir, exist_ok=True)
 
-    cfg = Config()
+    cfg = Config.for_profile('repeated')  # seeds 11-20
     all_datasets = list(examples())
     expected_order = [
-        "energy_heating", "airfoil", "yacht",
-        "wine", "seeds", "sonar",
+        "energy_heating", "airfoil", "yacht", "concrete",
+        "wine", "seeds", "sonar", "iris",
     ]
     dataset_map = {ex["name"]: ex for ex in all_datasets}
     selected_datasets = [dataset_map[k] for k in expected_order if k in dataset_map]
@@ -199,6 +247,8 @@ def main(run_multi_seed=True, save_plots_for_all_seeds=False):
     seeds = list(cfg.seeds) if run_multi_seed else [cfg.seeds[0]]
     primary_seed = cfg.seeds[0]
     summary_rows = []
+    all_histories = {}  # dataset -> model -> one history per seed
+    all_confusions = {}  # (dataset, model) -> (classes, one matrix per seed)
 
     for seed in seeds:
         for ex in selected_datasets:
@@ -241,17 +291,19 @@ def main(run_multi_seed=True, save_plots_for_all_seeds=False):
                         f"| MacroF1={row['macro_f1']:.4f} "
                         f"| Time={elapsed:.2f}s"
                     )
-                    if model_name in ("FNN-DBO", "FNN-DBOGSO", "FNN-DBODE") and (
-                        save_plots_for_all_seeds or seed == primary_seed
-                    ):
-                        plot_confusion_matrix(
-                            m["confusion_matrix_verified"],
-                            data["classes"],
-                            model_name,
-                            ex["name"],
-                            seed,
-                            out_dir,
-                        )
+                    if model_name in ("FNN-DBO", "FNN-DBOGSO", "FNN-DBODE"):
+                        all_confusions.setdefault(
+                            (ex["name"], model_name), (data["classes"], [])
+                        )[1].append(m["confusion_matrix_verified"])
+                        if save_plots_for_all_seeds or seed == primary_seed:
+                            plot_confusion_matrix(
+                                m["confusion_matrix_verified"],
+                                data["classes"],
+                                model_name,
+                                ex["name"],
+                                seed,
+                                out_dir,
+                            )
                 else:
                     m = regression_metrics_full(yte, pred)
                     row.update(
@@ -308,10 +360,18 @@ def main(run_multi_seed=True, save_plots_for_all_seeds=False):
                 )
                 elapsed = time.perf_counter() - t0
                 histories[name] = search["history"]
+                all_histories.setdefault(ex["name"], {}).setdefault(name, []).append(
+                    search["history"]
+                )
                 _record(name, predict(model, Xte), elapsed, evals=search["evals"])
 
             if save_plots_for_all_seeds or seed == primary_seed:
                 plot_convergence(histories, ex["name"], seed, out_dir)
+
+    for dataset_name, runs in all_histories.items():
+        plot_mean_convergence(runs, dataset_name, out_dir)
+    for (dataset_name, model_name), (classes, cms) in all_confusions.items():
+        plot_mean_confusion(cms, classes, model_name, dataset_name, out_dir)
 
     raw_csv = os.path.join(out_dir, "summary_results_raw.csv")
     _write_csv(raw_csv, summary_rows)
