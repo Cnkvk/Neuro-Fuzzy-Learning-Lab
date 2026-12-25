@@ -244,7 +244,11 @@ Bu depo, sezgisel optimizasyon algoritmalarının TSK-1 Bulanık-Sinir Ağı (FN
 * `data/iris.csv`: 150 satır, 4 girdi, 3 sınıf (1=setosa, 2=versicolor, 3=virginica). UCI Iris arşivindeki düzeltilmiş `bezdekIris.data` dosyasından dönüştürülmüştür.
 * Her iki CSV tek başlık satırı ve sayısal sütunlardan oluşur, eksik değer içermez. Tekrarlı satırlar (concrete: 25, iris: 3) korunmuştur.
  
-Concrete verisi için atıf: I-Cheng Yeh, "Modeling of strength of high performance concrete using artificial neural networks," *Cement and Concrete Research*, Vol. 28, No. 12, pp. 1797-1808 (1998). Telif hakkı Prof. I-Cheng Yeh'e aittir.
+Concrete verisi için atıf: Yeh, I. (1998). Concrete Compressive Strength [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5PK67.
+This dataset is licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) license.
+
+İris verisi için atıf : Fisher, R. (1936). Iris [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C56C76.
+This dataset is licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) license.
  
 ## Eklenen ve Güncellenen Bölümler
  
