@@ -1,9 +1,14 @@
-"""FNN-DBO and FNN-DBOGSO benchmarking on yacht (regression) and seeds (classification)."""
+"""FNN-DBO / DBOGSO / DBODE benchmark across all 6 datasets (regression & classification)."""
 import csv
 import os
+import sys
 import time
 import numpy as np
 import matplotlib.pyplot as plt
+
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+if CURRENT_DIR not in sys.path:
+    sys.path.insert(0, CURRENT_DIR)
 
 from course_core import (
     Config,
@@ -19,7 +24,13 @@ from course_core import (
     classification_metrics,
     rmse,
 )
-from optimizers import optimizer_dbo, optimizer_dbogso, optimizer_dbode, optimizer_ga, optimizer_pso
+from optimizers import (
+    optimizer_dbo,
+    optimizer_dbogso,
+    optimizer_dbode,
+    optimizer_ga,
+    optimizer_pso,
+)
 
 
 def fit_predict_ridge(Xtr, ytr, Xval, yval, Xte, lams=(1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0)):
@@ -38,7 +49,7 @@ def fit_predict_ridge(Xtr, ytr, Xval, yval, Xte, lams=(1e-4, 1e-3, 1e-2, 1e-1, 1
 
 
 def fit_predict_knn(Xtr, ytr, Xval, yval, Xte, ks=(3, 5, 7, 9)):
-    """Baseline 2: k-Nearest Neighbors regression with validation-based k selection."""
+    """Baseline 2: k-Nearest Neighbors with validation-based k selection."""
     Xtr_arr = np.asarray(Xtr, dtype=float)
     Xval_arr = np.asarray(Xval, dtype=float)
     Xte_arr = np.asarray(Xte, dtype=float)
@@ -46,7 +57,6 @@ def fit_predict_knn(Xtr, ytr, Xval, yval, Xte, ks=(3, 5, 7, 9)):
     yval_arr = np.asarray(yval, dtype=float)
 
     def _knn_predict(X_query, k):
-        # Compute pairwise Euclidean distances between query and training samples
         dists = np.linalg.norm(X_query[:, None, :] - Xtr_arr[None, :, :], axis=2)
         nn_idx = np.argsort(dists, axis=1)[:, :k]
         preds = np.mean(ytr_arr[nn_idx], axis=1)
@@ -108,24 +118,24 @@ def classification_metrics_full(y_true, pred_scores, classes):
     return base
 
 
-def plot_convergence(histories, dataset_name, out_dir):
+def plot_convergence(histories, dataset_name, seed, out_dir):
     plt.figure(figsize=(7, 4.5))
     for label, hist in histories.items():
         evals = np.arange(1, len(hist) + 1)
         plt.plot(evals, hist, linewidth=2, label=label)
     plt.xlabel("Function Evaluations (FEs)")
     plt.ylabel("Best Validation RMSE")
-    plt.title(f"Convergence Curve — {dataset_name}")
+    plt.title(f"Convergence Curve — {dataset_name} (seed={seed})")
     plt.grid(True, alpha=0.3)
     plt.legend()
     plt.tight_layout()
-    out_path = os.path.join(out_dir, f"convergence_{dataset_name}.png")
+    out_path = os.path.join(out_dir, f"convergence_{dataset_name}_seed{seed}.png")
     plt.savefig(out_path, dpi=200)
     plt.close()
     print(f"  -> Plot saved: {out_path}")
 
 
-def plot_confusion_matrix(cm, classes, model_name, dataset_name, out_dir):
+def plot_confusion_matrix(cm, classes, model_name, dataset_name, seed, out_dir):
     cm = np.asarray(cm)
     labels = [str(c) for c in classes]
     fig, ax = plt.subplots(figsize=(5.5, 4.5))
@@ -138,7 +148,7 @@ def plot_confusion_matrix(cm, classes, model_name, dataset_name, out_dir):
     ax.set_yticklabels(labels)
     ax.set_xlabel("Predicted Label")
     ax.set_ylabel("True Label")
-    ax.set_title(f"Confusion Matrix — {model_name} ({dataset_name})")
+    ax.set_title(f"Confusion Matrix — {model_name} ({dataset_name}, seed={seed})")
 
     max_val = float(np.max(cm)) if cm.size > 0 else 0.0
     thresh = max_val / 2.0
@@ -152,147 +162,190 @@ def plot_confusion_matrix(cm, classes, model_name, dataset_name, out_dir):
 
     fig.tight_layout()
     safe_model = model_name.lower().replace("-", "_")
-    out_path = os.path.join(out_dir, f"cm_{safe_model}_{dataset_name}.png")
+    out_path = os.path.join(out_dir, f"cm_{safe_model}_{dataset_name}_seed{seed}.png")
     fig.savefig(out_path, dpi=200)
     plt.close(fig)
     print(f"  -> Confusion matrix plot saved: {out_path}")
 
 
-def main():
-    out_dir = "results_dbo"
+def _write_csv(path, rows):
+    if not rows:
+        return
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main(run_multi_seed=True, save_plots_for_all_seeds=False):
+    out_dir = "results_dbo_all"
     os.makedirs(out_dir, exist_ok=True)
 
     cfg = Config()
-    all_examples = list(examples())
-    available_names = [ex["name"] for ex in all_examples]
-    print("Available datasets in examples():", available_names)
-
-    target_names = {"yacht",  "seeds"}
-    selected_datasets = [ex for ex in all_examples if ex["name"] in target_names]
+    all_datasets = list(examples())
+    expected_order = [
+        "energy_heating", "airfoil", "yacht",
+        "wine", "seeds", "sonar",
+    ]
+    dataset_map = {ex["name"]: ex for ex in all_datasets}
+    selected_datasets = [dataset_map[k] for k in expected_order if k in dataset_map]
+    # Add any extra datasets returned by examples() if present
+    seen = {ex["name"] for ex in selected_datasets}
+    selected_datasets.extend([ex for ex in all_datasets if ex["name"] not in seen])
 
     if not selected_datasets:
-        raise ValueError(f"No matching datasets found. Available: {available_names}")
+        raise ValueError(f"No datasets found in examples(): {[ex['name'] for ex in all_datasets]}")
 
-    seed = cfg.seeds[0]
+    seeds = list(cfg.seeds) if run_multi_seed else [cfg.seeds[0]]
+    primary_seed = cfg.seeds[0]
     summary_rows = []
 
-    for ex in selected_datasets:
-        print(f"\n=== Dataset: {ex['name']} ({ex['task']}) | Seed: {seed} ===")
-        data = prepare_data(**{k: v for k, v in ex.items() if k != "name"})
-        Xtr, ytr = data["Xtrain"], data["ytrain"]
-        Xval, yval = data["Xval"], data["yval"]
-        Xte, yte = data["Xtest"], data["ytest"]
-        histories = {}
+    for seed in seeds:
+        for ex in selected_datasets:
+            print(f"\n=== Dataset: {ex['name']} ({ex['task']}) | Seed: {seed} ===")
+            data = prepare_data(**{k: v for k, v in ex.items() if k != "name"})
+            Xtr, ytr = data["Xtrain"], data["ytrain"]
+            Xval, yval = data["Xval"], data["yval"]
+            Xte, yte = data["Xtest"], data["ytest"]
+            histories = {}
 
-        def _record(model_name, raw_pred, elapsed, evals=""):
-            pred = raw_pred * data["ystd"] + data["ymean"]
-            row = dict(
-                dataset=ex["name"],
-                task=ex["task"],
-                seed=seed,
-                model=model_name,
-                mae="",
-                rmse="",
-                r2="",
-                accuracy="",
-                macro_precision="",
-                macro_recall="",
-                macro_f1="",
-                evals=evals,
-                time_sec=round(elapsed, 4),
-            )
-            if ex["task"] == "classification":
-                m = classification_metrics_full(yte, pred, data["classes"])
-                row.update(
-                    accuracy=round(m.get("accuracy", np.nan), 4),
-                    macro_precision=round(m["macro_precision"], 4),
-                    macro_recall=round(m["macro_recall"], 4),
-                    macro_f1=round(m.get("macro_f1", np.nan), 4),
+            def _record(model_name, raw_pred, elapsed, evals=""):
+                pred = raw_pred * data["ystd"] + data["ymean"]
+                row = dict(
+                    dataset=ex["name"],
+                    task=ex["task"],
+                    seed=seed,
+                    model=model_name,
+                    mae="",
+                    rmse="",
+                    r2="",
+                    accuracy="",
+                    macro_precision="",
+                    macro_recall="",
+                    macro_f1="",
+                    evals=evals,
+                    time_sec=round(elapsed, 4),
                 )
-                print(
-                    f"  {model_name:10s} | Acc={row['accuracy']:.4f} "
-                    f"| MacroP={row['macro_precision']:.4f} "
-                    f"| MacroR={row['macro_recall']:.4f} "
-                    f"| MacroF1={row['macro_f1']:.4f} "
-                    f"| Time={elapsed:.2f}s"
-                )
-                if model_name in ("FNN-DBO", "FNN-DBOGSO", "FNN-DBODE"):
-                    print(f"    [{model_name} Confusion Matrix]:\n{m['confusion_matrix_verified']}")
-                    plot_confusion_matrix(
-                        m["confusion_matrix_verified"],
-                        data["classes"],
-                        model_name,
-                        ex["name"],
-                        out_dir,
+                if ex["task"] == "classification":
+                    m = classification_metrics_full(yte, pred, data["classes"])
+                    row.update(
+                        accuracy=round(float(m.get("accuracy", np.nan)), 4),
+                        macro_precision=round(float(m["macro_precision"]), 4),
+                        macro_recall=round(float(m["macro_recall"]), 4),
+                        macro_f1=round(float(m.get("macro_f1", np.nan)), 4),
                     )
-            else:
-                m = regression_metrics_full(yte, pred)
-                row.update(
-                    mae=round(m["mae"], 4),
-                    rmse=round(m["rmse"], 4),
-                    r2=round(m["r2"], 4),
-                )
-                print(
-                    f"  {model_name:10s} | MAE={row['mae']:.4f} "
-                    f"| RMSE={row['rmse']:.4f} "
-                    f"| R2={row['r2']:.4f} "
-                    f"| Time={elapsed:.2f}s"
-                )
-            summary_rows.append(row)
+                    print(
+                        f"  {model_name:10s} | Acc={row['accuracy']:.4f} "
+                        f"| MacroP={row['macro_precision']:.4f} "
+                        f"| MacroR={row['macro_recall']:.4f} "
+                        f"| MacroF1={row['macro_f1']:.4f} "
+                        f"| Time={elapsed:.2f}s"
+                    )
+                    if model_name in ("FNN-DBO", "FNN-DBOGSO", "FNN-DBODE") and (
+                        save_plots_for_all_seeds or seed == primary_seed
+                    ):
+                        plot_confusion_matrix(
+                            m["confusion_matrix_verified"],
+                            data["classes"],
+                            model_name,
+                            ex["name"],
+                            seed,
+                            out_dir,
+                        )
+                else:
+                    m = regression_metrics_full(yte, pred)
+                    row.update(
+                        mae=round(float(m["mae"]), 4),
+                        rmse=round(float(m["rmse"]), 4),
+                        r2=round(float(m["r2"]), 4),
+                    )
+                    print(
+                        f"  {model_name:10s} | MAE={row['mae']:.4f} "
+                        f"| RMSE={row['rmse']:.4f} "
+                        f"| R2={row['r2']:.4f} "
+                        f"| Time={elapsed:.2f}s"
+                    )
+                summary_rows.append(row)
 
-        # 1) Baseline models
-        t0 = time.perf_counter()
-        _record("Ridge", fit_predict_ridge(Xtr, ytr, Xval, yval, Xte), time.perf_counter() - t0)
-
-        t0 = time.perf_counter()
-        _record("kNN", fit_predict_knn(Xtr, ytr, Xval, yval, Xte), time.perf_counter() - t0)
-
-        # 2) Standalone neural networks
-        t0 = time.perf_counter()
-        m_mlp = _extract_model(train_mlp(Xtr, ytr, Xval, yval, cfg, seed))
-        _record("MLP", predict(m_mlp, Xte), time.perf_counter() - t0)
-
-        t0 = time.perf_counter()
-        m_elm = _extract_model(train_random_nn(Xtr, ytr, cfg, seed, direct=False))
-        _record("ELM", predict(m_elm, Xte), time.perf_counter() - t0)
-
-        t0 = time.perf_counter()
-        m_rvfl = _extract_model(train_random_nn(Xtr, ytr, cfg, seed, direct=True))
-        _record("RVFL", predict(m_rvfl, Xte), time.perf_counter() - t0)
-
-        # 3) Gradient-trained FNN (ANFIS) on the same initial structure
-        init_base = init_fnn(Xtr, cfg.rules, 1, seed)
-        t0 = time.perf_counter()
-        m_anfis = _extract_model(train_fnn(init_base, Xtr, ytr, Xval, yval, cfg))
-        _record("ANFIS", predict(m_anfis, Xte), time.perf_counter() - t0)
-
-        # 4) Metaheuristic-trained FNN models sharing initial state and evaluation budget
-        for name, opt_fn in [
-            ("FNN-DBO", optimizer_dbo),
-            ("FNN-DBOGSO", optimizer_dbogso),
-            ("FNN-DBODE", optimizer_dbode),
-            ("FNN-GA", optimizer_ga),
-            ("FNN-PSO", optimizer_pso),
-        ]:
-            initial = init_fnn(Xtr, cfg.rules, 1, seed)
+            # 1) Baseline models
             t0 = time.perf_counter()
-            model, search = train_meta_fnn(
-                initial, Xtr, ytr, Xval, yval, cfg, seed, opt_fn
-            )
-            elapsed = time.perf_counter() - t0
-            histories[name] = search["history"]
-            _record(name, predict(model, Xte), elapsed, evals=search["evals"])
+            _record("Ridge", fit_predict_ridge(Xtr, ytr, Xval, yval, Xte), time.perf_counter() - t0)
 
-        plot_convergence(histories, ex["name"], out_dir)
+            t0 = time.perf_counter()
+            _record("kNN", fit_predict_knn(Xtr, ytr, Xval, yval, Xte), time.perf_counter() - t0)
 
-    csv_path = os.path.join(out_dir, "summary_metrics.csv")
-    if summary_rows:
-        with open(csv_path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(summary_rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(summary_rows)
-        print(f"\nSaved summary CSV: {csv_path}")
+            # 2) Standalone neural networks
+            t0 = time.perf_counter()
+            m_mlp = _extract_model(train_mlp(Xtr, ytr, Xval, yval, cfg, seed))
+            _record("MLP", predict(m_mlp, Xte), time.perf_counter() - t0)
+
+            t0 = time.perf_counter()
+            m_elm = _extract_model(train_random_nn(Xtr, ytr, cfg, seed, direct=False))
+            _record("ELM", predict(m_elm, Xte), time.perf_counter() - t0)
+
+            t0 = time.perf_counter()
+            m_rvfl = _extract_model(train_random_nn(Xtr, ytr, cfg, seed, direct=True))
+            _record("RVFL", predict(m_rvfl, Xte), time.perf_counter() - t0)
+
+            # 3) Gradient-trained FNN (ANFIS) on the same initial structure
+            init_base = init_fnn(Xtr, cfg.rules, 1, seed)
+            t0 = time.perf_counter()
+            m_anfis = _extract_model(train_fnn(init_base, Xtr, ytr, Xval, yval, cfg))
+            _record("ANFIS", predict(m_anfis, Xte), time.perf_counter() - t0)
+
+            # 4) Metaheuristic-trained FNN models sharing initial state and budget
+            for name, opt_fn in [
+                ("FNN-DBO", optimizer_dbo),
+                ("FNN-DBOGSO", optimizer_dbogso),
+                ("FNN-DBODE", optimizer_dbode),
+                ("FNN-GA", optimizer_ga),
+                ("FNN-PSO", optimizer_pso),
+            ]:
+                initial = init_fnn(Xtr, cfg.rules, 1, seed)
+                t0 = time.perf_counter()
+                model, search = train_meta_fnn(
+                    initial, Xtr, ytr, Xval, yval, cfg, seed, opt_fn
+                )
+                elapsed = time.perf_counter() - t0
+                histories[name] = search["history"]
+                _record(name, predict(model, Xte), elapsed, evals=search["evals"])
+
+            if save_plots_for_all_seeds or seed == primary_seed:
+                plot_convergence(histories, ex["name"], seed, out_dir)
+
+    raw_csv = os.path.join(out_dir, "summary_results_raw.csv")
+    _write_csv(raw_csv, summary_rows)
+    print(f"\nSaved raw results: {raw_csv}")
+
+    metric_cols = [
+        "mae", "rmse", "r2", "accuracy",
+        "macro_precision", "macro_recall", "macro_f1", "time_sec",
+    ]
+    grouped = {}
+    for row in summary_rows:
+        key = (row["dataset"], row["task"], row["model"])
+        grouped.setdefault(key, {c: [] for c in metric_cols})
+        for c in metric_cols:
+            if row[c] != "":
+                grouped[key][c].append(float(row[c]))
+
+    agg_rows = []
+    for (dataset, task, model), vals in grouped.items():
+        agg = dict(dataset=dataset, task=task, model=model, n_seeds=len(seeds))
+        for c in metric_cols:
+            arr = np.asarray(vals[c], dtype=float)
+            if len(arr) > 0:
+                agg[f"{c}_mean"] = round(float(np.mean(arr)), 4)
+                agg[f"{c}_std"] = round(float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0, 4)
+            else:
+                agg[f"{c}_mean"] = ""
+                agg[f"{c}_std"] = ""
+        agg_rows.append(agg)
+
+    agg_csv = os.path.join(out_dir, "summary_results_mean_std.csv")
+    _write_csv(agg_csv, agg_rows)
+    print(f"Saved aggregated mean/std results: {agg_csv}")
 
 
 if __name__ == "__main__":
-    main()
+    main(run_multi_seed=True, save_plots_for_all_seeds=False)
