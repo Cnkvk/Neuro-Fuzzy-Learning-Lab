@@ -219,39 +219,77 @@ Her sezgisel aynı `objective, lower, upper, initial, opts` arayüzünü kullan�
 Ödev kapsamı ve makale beklentisi `ODEV_YONERGESI.md`, ders anlatım akışı
 `DERS_AKISI.md` içindedir.
 
-
-
 # FNN-DBO, FNN-DBOGSO ve FNN-DBODE — Bulanık-Sinir Ağı Karşılaştırması
-
-Bu depo, sezgisel optimizasyon algoritmalarının TSK-1 Bulanık-Sinir Ağı (FNN) yapısına entegrasyonunu ve temel modellerle karşılaştırmasını içerir. Çalışmada **Dung Beetle Optimizer (DBO)** ana yapısı temel alınmış, GSO destekli (**DBOGSO**) ve Diferansiyel Evrim destekli (**DBODE**) hibrit sürümler geliştirilerek regresyon (`yacht`) ve sınıflandırma (`seeds`) veri setlerinde ortak amaç fonksiyonu değerlendirme bütçesi (`max_evals`) altında test edilmiştir.
-
-* **Başlangıç Deposu Atfı:** Bu çalışma, **Neuro-Fuzzy-Learning-Lab** başlangıç deposu temel alınarak geliştirilmiştir.
-
----
-
+ 
+Bu depo, sezgisel optimizasyon algoritmalarının TSK-1 Bulanık-Sinir Ağı (FNN) yapısına entegrasyonunu ve temel modellerle karşılaştırmasını içerir. Çalışmada Dung Beetle Optimizer (DBO) ana yapısı temel alınmış, GSO destekli (DBOGSO) ve Diferansiyel Evrim destekli (DBODE) hibrit sürümler geliştirilmiştir. Modeller sekiz regresyon ve sınıflandırma veri setinde, ortak amaç fonksiyonu değerlendirme bütçesi (`max_evals`) altında karşılaştırılır.
+ 
+* **Başlangıç deposu atfı:** Bu çalışma, Neuro-Fuzzy-Learning-Lab başlangıç deposu temel alınarak geliştirilmiştir.
+ 
+## Veri Setleri
+ 
+| Veri seti | Görev | Eğitim/doğrulama/test bölünmesi |
+|---|---|---|
+| `energy_heating` | Regresyon | Kayıtlı split dosyası |
+| `airfoil` | Regresyon | Kayıtlı split dosyası |
+| `yacht` | Regresyon | Kayıtlı split dosyası |
+| `concrete` (yeni) | Regresyon | `seed=42` ile rastgele, %60/20/20 |
+| `wine` | Sınıflandırma | Kayıtlı split dosyası |
+| `seeds` | Sınıflandırma | Kayıtlı split dosyası |
+| `sonar` | Sınıflandırma | Kayıtlı split dosyası |
+| `iris` (yeni) | Sınıflandırma | `seed=42` ile tabakalı, %60/20/20 |
+ 
+### Yeni eklenen veriler
+ 
+* `data/concrete.csv`: 1030 satır, 8 girdi, hedef basınç dayanımı (MPa). UCI Concrete Compressive Strength verisinden dönüştürülmüştür.
+* `data/iris.csv`: 150 satır, 4 girdi, 3 sınıf (1=setosa, 2=versicolor, 3=virginica). UCI Iris arşivindeki düzeltilmiş `bezdekIris.data` dosyasından dönüştürülmüştür.
+* Her iki CSV tek başlık satırı ve sayısal sütunlardan oluşur, eksik değer içermez. Tekrarlı satırlar (concrete: 25, iris: 3) korunmuştur.
+ 
+Concrete verisi için atıf: I-Cheng Yeh, "Modeling of strength of high performance concrete using artificial neural networks," *Cement and Concrete Research*, Vol. 28, No. 12, pp. 1797-1808 (1998). Telif hakkı Prof. I-Cheng Yeh'e aittir.
+ 
 ## Eklenen ve Güncellenen Bölümler
-
-1. **`python/optimizers.py` (Güncellendi):**
-   * Ortak `(objective, lower, upper, initial, opts)` arayüzüne uyumlu, her fitness çağrısını `opts['max_evals']` bütçesi içinde sayan ve `[lower, upper]` sınırlarını koruyan şu fonksiyonlar eklendi:
-     * **`optimizer_dbo` (`FNN-DBO`):** Top yuvarlama (`ball-rolling`, `xworst` uzaklaşması), üreme (`breeding`), yiyecek arama (`foraging`) ve hırsız (`thief`) alt gruplarından oluşan DBO uyarlaması; negatif parametre sınırlarına uyumlu simetrik daralan bölge yaklaşımı içerir.
-     * **`optimizer_dbogso` (`FNN-DBOGSO`):** DBO grup yapısını koruyarak **Glider Snake Optimizer (GSO)** sinüzoidal süzülme (`sin` / `cos` dalga ve sürüklenme) ve sönümlü çift kılavuzlu yönelim adımlarını entegre eder.
-     * **`optimizer_dbode` (`FNN-DBODE`):** DBO top yuvarlama, üreme ve yiyecek arama adımlarına ek olarak hırsız/zayıf birey diliminde **Diferansiyel Evrim (DE)** (`DE/current-to-best/1` fark vektörü ve binom çaprazlama) operatörünü kullanır.
-
-2. **`python/04_fnn_dbo.py` (Eklendi):**
-   * **`yacht`** (regresyon: `MAE`, `RMSE`, `R²`) ve **`seeds`** (sınıflandırma: `Accuracy`, `macro Precision`, `macro Recall`, `macro F1`, karışıklık matrisi) veri setlerinde karşılaştırma deneylerini yürütür.
-   * Aynı başlangıç FNN durumu ve değerlendirme bütçesi altında **FNN-DBO**, **FNN-DBOGSO**, **FNN-GA** ve **FNN-PSO** modellerini; ayrıca **Ridge**, **kNN**, **MLP**, **ELM**, **RVFL** ve **ANFIS** modellerini değerlendirir.
-   * Eğitim sürelerini ölçer, yakınsama eğrilerini ve karışıklık matrisi görsellerini üretir ve özet sonuçları CSV dosyasına kaydeder.
-
----
-
+ 
+### 1. `python/optimizers.py` (güncellendi)
+ 
+Ortak `(objective, lower, upper, initial, opts)` arayüzüne uyumlu, her fitness çağrısını `opts['max_evals']` bütçesi içinde sayan ve `[lower, upper]` sınırlarını koruyan fonksiyonlar eklendi:
+ 
+* `optimizer_dbo` (`FNN-DBO`): Top yuvarlama (`ball-rolling`, `xworst` uzaklaşması), üreme (`breeding`), yiyecek arama (`foraging`) ve hırsız (`thief`) alt gruplarından oluşan DBO uyarlaması. Negatif parametre sınırlarına uyumlu, simetrik daralan bölge yaklaşımı içerir.
+* `optimizer_dbogso` (`FNN-DBOGSO`): DBO grup yapısını koruyarak Glider Snake Optimizer (GSO) sinüzoidal süzülme (`sin`/`cos` dalga ve sürüklenme) ve sönümlü çift kılavuzlu yönelim adımlarını ekler.
+* `optimizer_dbode` (`FNN-DBODE`): Top yuvarlama, üreme ve yiyecek arama adımlarını korur; hırsız diliminde Diferansiyel Evrim (`DE/current-to-best/1` ve binom çaprazlama) operatörünü kullanır.
+ 
+### 2. `python/course_core.py` (güncellendi)
+ 
+`examples()` listesine `iris` ve `concrete` eklendi (`split_file=None`). Mevcut altı veri seti değiştirilmedi.
+ 
+### 3. `python/04_fnn_dbo.py` (eklendi)
+ 
+* Sekiz veri setinin tamamında karşılaştırma deneylerini yürütür.
+* FNN-DBO, FNN-DBOGSO, FNN-DBODE, FNN-GA ve FNN-PSO modellerini aynı başlangıç FNN durumu ve değerlendirme bütçesiyle eğitir.
+* Ridge, kNN, MLP, ELM, RVFL ve ANFIS modellerini temel model olarak değerlendirir.
+* Her deneyi 10 seed (11–20) ile tekrarlar. Veri bölünmesi sabit kaldığı için standart sapma yalnızca model ve optimizer rastgeleliğini yansıtır.
+* Regresyonda `MAE`, `RMSE`, `R²`; sınıflandırmada `Accuracy`, `macro Precision`, `macro Recall`, `macro F1` hesaplar.
+* Eğitim sürelerini ölçer.
+ 
+## Çıktılar
+ 
+Sonuçlar, betiğin çalıştırıldığı dizindeki `results_dbo_all/` klasörüne kaydedilir:
+ 
+| Dosya | İçerik |
+|---|---|
+| `summary_results_raw.csv` | Her veri seti, model ve seed için sonuçlar |
+| `summary_results_mean_std.csv` | 10 seed'in ortalama ve standart sapması |
+| `convergence_<veri>_seed11.png` | Seed 11 yakınsama eğrileri |
+| `convergence_mean_<veri>.png` | Ortalama yakınsama eğrisi ve ±1 standart sapma |
+| `cm_<model>_<veri>_seed11.png` | Seed 11 karışıklık matrisi (DBO ve hibritleri) |
+| `cm_mean_<model>_<veri>.png` | 10 seed'in ortalama karışıklık matrisi, % (DBO ve hibritleri) |
+ 
 ## Kurulum ve Çalıştırma
-
+ 
 ### Yerel / Sanal Ortam
-
-```bash
+ 
+```
 python -m venv .venv
 .venv\Scripts\python -m pip install -r python/requirements.txt
 .venv\Scripts\python python/04_fnn_dbo.py
-
-
+```
+ 
 
