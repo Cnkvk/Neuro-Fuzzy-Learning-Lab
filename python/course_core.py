@@ -53,7 +53,11 @@ def examples():
                  features=list(range(d)), target=d, categorical=[],
                  split_file=ROOT/f'data/{name}_split42.csv')
             for name,task,d in [('airfoil','regression',5),('yacht','regression',6),
-                                ('seeds','classification',7),('sonar','classification',60)]]
+                                ('seeds','classification',7),('sonar','classification',60)]] + [
+            dict(name=name, task=task, path=ROOT/f'data/{name}.csv',
+                 features=list(range(d)), target=d, categorical=[],
+                 split_file=None)
+            for name,task,d in [('iris','classification',4),('concrete','regression',8)]]
 
 def prepare_data(path, features, target, categorical=(), task='regression', split_file=None, seed=42):
     raw = np.loadtxt(path, delimiter=',', skiprows=1, ndmin=2)
